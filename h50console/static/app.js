@@ -179,7 +179,7 @@
         disabled: !c.runnable });
       play.onclick = () => confirmAction(`Executar "${c.name}"? O robô vai sair da base.`,
         () => run(c.name, () => api("POST", `/api/clean/custom/${c.id}`)));
-      const where = c.rooms.join(", ") || (c.zones ? `${c.zones.length} zona(s), aprendida(s) do app` : "zonas definidas no app");
+      const where = c.rooms.join(", ") || (c.zones ? `${c.zones.length} ${c.zones.length === 1 ? "zona" : "zonas"}` : "zonas definidas no app");
       return el("div", { className: "list-row" },
         el("div", {}, el("div", { textContent: c.name }), el("div", { className: "muted small", textContent: where }),
           ...(c.runnable ? [] : [el("div", { className: "muted small", textContent: c.reason })])),
