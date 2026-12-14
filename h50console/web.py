@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import catalog, dash, decoders, zones
+from . import catalog, dash, decoders, modes, zones
 from .auth import AuthError
 from .gateway import CommandBlocked, Gateway
 from .miio import MiioError
@@ -166,11 +166,13 @@ class App:
             return "sim" if v else "não"
         if kind == "rooms":
             custom = decoders.running_custom(v)
+            names = {r["id"]: r["name"] for r in self.store.rooms()}
             if custom:
                 zones = len(custom["zones"])
-                return f'Rotina "{custom["name"]}"' + (f" ({zones} zona{'s' if zones > 1 else ''})" if zones else "")
+                where = ", ".join(names.get(i, str(i)) for i in custom["rooms"]) or (
+                    f"{zones} zona{'s' if zones > 1 else ''}" if zones else "")
+                return f'Rotina "{custom["name"]}"' + (f" ({where})" if where else "")
             ids = decoders.current_config(v).get("rooms") or []
-            names = {r["id"]: r["name"] for r in self.store.rooms()}
             return ", ".join(names.get(i, str(i)) for i in ids) or "—"
         if kind == "base":
             b = decoders.base_status(v)
@@ -183,7 +185,13 @@ class App:
             return _local(v)
         return v
 
+    def _room_names(self) -> dict[int, str]:
+        return {r["id"]: r["name"] for r in self.store.rooms()}
+
     def _row_value(self, key: str, kind: str, snap: dict):
+        if kind == "modes":                              # etapa da rotina (2/40) ou configurações gerais
+            m = modes.current(snap, self._room_names())
+            return m["text"] if m else "—"
         if kind == "drying":                             # depende de 2/18, 2/31 e 2/90, não só do 2/88
             p = decoders.drying_percent(snap)
             return "—" if p is None else f"{p} %"
@@ -196,7 +204,8 @@ class App:
         status = snap.get("2/2")
         return {"health": self.gw.health(), "status": status, "status_label": catalog.label("2/2", status),
                 "battery": snap.get("3/1"), "active": status in catalog.ACTIVE_STATUS,
-                "block_start": catalog.start_block_reason(snap), "rows": rows, "values": snap}
+                "block_start": catalog.start_block_reason(snap), "modes": modes.current(snap, self._room_names()),
+                "rows": rows, "values": snap}
 
     def rooms(self, **_):
         last: dict[int, int] = {}

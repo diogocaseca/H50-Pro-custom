@@ -137,17 +137,19 @@ def current_config(raw) -> dict:
 
 
 def running_custom(raw) -> dict | None:
-    """2/40 durante uma limpeza personalizada -> {"id", "name", "params": {...}, "zones": [[x1,y1,…,x4,y4], …]}.
+    """2/40 durante uma limpeza personalizada -> {"id", "name", "params": {...}, "rooms": [ids], "zones": [[x1,y1,…,x4,y4], …]}.
 
-    Observado em 11/10: user_data = [[nomes], [valores]]; mode_data = retângulos em mm (coords do mapa).
+    user_data = [[nomes], [valores]] e mostra só a etapa atual da rotina. mode_data depende do mode: 3 = ids dos
+    cômodos, na ordem de limpeza (09/12); senão, retângulos em mm nas coords do mapa (11/10).
     """
     ud = parse_json(raw, {}).get("user_define")
     if not ud:
         return None
     names, values = (ud.get("user_data") or [[], []])[:2]
     params = dict(zip(names, values))
-    zones = params.pop("mode_data", None) or []
-    return {"id": ud.get("id"), "name": ud.get("name", ""), "params": params, "zones": zones}
+    data = params.pop("mode_data", None) or []
+    rooms, zones = (data, []) if params.get("mode") == 3 else ([], data)
+    return {"id": ud.get("id"), "name": ud.get("name", ""), "params": params, "rooms": rooms, "zones": zones}
 
 
 ZONE_MIN_MM, ZONE_MAX_MM, ZONE_MAX_COUNT = 300, 30000, 10

@@ -311,6 +311,7 @@ STATE_ROWS: list[tuple[str, str, str]] = [
     ("2/7", "Tempo de limpeza", "seconds"),
     ("2/5", "Tipo de limpeza", "enum"),
     ("2/40", "Limpando agora", "rooms"),
+    ("2/40", "Modos em uso", "modes"),
     ("2/96", "Escova/mop em uso", "raw"),
     ("2/18", "Base", "base"),
     ("2/88", "Progresso da secagem", "drying"),         # calculado com 2/31 e 2/90 (ver decoders)

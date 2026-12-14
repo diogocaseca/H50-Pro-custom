@@ -126,6 +126,13 @@
       const p = V("2/89"), area = (V("2/6") || 0) / 100;
       out.push(chip(`${p >= 0 ? p + " % · " : ""}${area.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} m² · ${fmtDur(V("2/7"))}`));
     }
+    const m = state.modes;
+    if (m) {
+      const where = m.rooms ? m.rooms.join(", ") : m.zones ? `${m.zones} ${m.zones === 1 ? "zona" : "zonas"}` : "";
+      const c = chip((m.routine ? `${m.routine}: ` : "") + m.text);
+      c.title = (m.routine ? "Etapa atual da rotina" : "Configurações gerais do robô") + (where ? ` · ${where}` : "");
+      out.push(c);
+    }
     if (base.mode) {
       const dry = base.mode === 1 ? dryingPct() : null;
       const extra = base.mode === 1 && V("2/90") ? `${dry != null ? ` · ${dry} %` : ""} · faltam ${fmtMin(V("2/90"))}`
