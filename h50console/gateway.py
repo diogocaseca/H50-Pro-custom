@@ -238,6 +238,11 @@ class Gateway:
         self._check_start("start")
         return self._command("action:2/37", zones, self.dev.clean_zones, zones, source=source, leaves_base=True)
 
+    def start_routine(self, routine_id: int, source: str = "ui"):
+        self._check_start("start")
+        return self._command("action:2/42", [routine_id], self.dev.start_routine, routine_id, source=source,
+                             leaves_base=True)
+
     def set(self, key: str, value, source: str = "ui"):
         """Grava uma prop e relê para confirmar (o robô pode ajustar o valor).
 

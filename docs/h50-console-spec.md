@@ -180,7 +180,7 @@ CREATE TABLE room (map_uid INTEGER, id INTEGER, name TEXT, PRIMARY KEY (map_uid,
 | GET | `/api/stream` | **SSE**: evento `state` a cada mudança e `offline`/`online` |
 | GET | `/api/rooms` | Cômodos do mapa atual |
 | POST | `/api/clean/rooms` | `{"ids":[6,7]}` → ação 2/16 com `"6,7"` |
-| POST | `/api/clean/custom/{cid}` | Rotina personalizada (forma de disparo em P3; fallback: cômodos da rotina) |
+| POST | `/api/clean/custom/{cid}` | Rotina personalizada: partida nativa (ação 2/42 com o id da rotina); o robô roda a rotina com os modos e etapas dela |
 | POST | `/api/actions/{name}` | `start, pause, resume, stop, home, dust, wash-mop, dry, stop-dry, locate, self-clean-base` |
 | GET / PUT | `/api/settings` / `/api/settings/{key}` | Lê o catálogo de ajustes / grava `{"value":…}` e relê a propriedade |
 | GET / POST | `/api/consumables` / `/api/consumables/{item}/reset` | Vida útil e reset |

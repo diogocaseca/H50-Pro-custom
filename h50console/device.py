@@ -172,6 +172,13 @@ class H50:
         """Ação 2/37 (start-zone-sweep) com as zonas em mm. Formato do parâmetro em teste (ver decoders.zone_param)."""
         return self.action("2/37", [decoders.zone_param(zones)])
 
+    def start_routine(self, routine_id: int) -> dict:
+        """Ação 2/42 (start-user-define-sweep) com o id da rotina do 2/42, como o app Xiaomi Home faz.
+
+        A spec diz uint16 (0–65535), mas o robô aceita o id inteiro da rotina (teste de 21/12/2026: id 1787533048)
+        e roda a rotina com os modos e etapas dela."""
+        return self.action("2/42", [int(routine_id)])
+
     def reset_consumable(self, item: str) -> dict:
         s, a = catalog.CONSUMABLES[item]
         return self.action(f"{s}/{a}")

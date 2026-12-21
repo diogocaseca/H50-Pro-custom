@@ -192,8 +192,9 @@ class WebTests(unittest.TestCase):
         sala = next(c for c in custom if c["name"] == "Sala intenso")
         self.assertEqual(sala["rooms"], ["Sala de estar", "Corredor"])
         st, res = self.call("POST", f"/api/clean/custom/{sala['id']}")
-        self.assertEqual((st, res["fallback"]), (200, "clean_rooms"))
-        self.assertEqual(self.fake.calls[-1][1]["in"], [{"piid": 15, "value": "3,8"}])
+        self.assertEqual((st, res["native"], res["code"]), (200, True, 0))
+        self.assertEqual(self.fake.calls[-1][1], {"did": "2/42", "siid": 2, "aiid": 42, "in": [{"piid": 43, "value": sala["id"]}]})
+        self.assertEqual(self.call("POST", "/api/clean/custom/999")[0], 404)
         self.assertEqual(self.call("POST", "/api/clean/rooms", {"ids": []})[0], 400)
 
     def _custom(self, cid):
@@ -201,38 +202,32 @@ class WebTests(unittest.TestCase):
         st, res = self.call("POST", f"/api/clean/custom/{cid}")
         return st, res, [(m, p) for m, p in self.fake.calls if m in ("set_properties", "action")]
 
-    def test_custom_applies_routine_mode(self):
+    def test_custom_starts_natively(self):
         old = self.gw.cache.get("2/42")
-        labels = [{"id": 11, "name": "Só aspirar", "mop": [1], "room_ids": [3, 8], "user_cfg": []},
-                  {"id": 12, "name": "Misturada", "mop": [1, 3], "room_ids": [3, 8], "user_cfg": []},
-                  {"id": 13, "name": "Sem modo", "mop": [], "room_ids": [3], "user_cfg": []}]
+        labels = [{"id": 1790770838, "name": "Misturada", "mop": [1, 3], "room_ids": [3, 8], "user_cfg": []},
+                  {"id": 1787533048, "name": "Por zonas", "mop": [1], "room_ids": [], "user_cfg": []}]
         self.gw.cache.update({"2/42": json.dumps({"user_labels": labels}), "2/4": 3})
-        self.fake.values["2/4"] = 3
         try:
-            # modo diferente: grava 2/4 ANTES de mandar limpar os cômodos
-            st, res, sent = self._custom(11)
-            self.assertEqual((st, res["mode"]), (200, 1))
-            self.assertEqual([m for m, _ in sent], ["set_properties", "action"])
-            self.assertEqual((sent[0][1][0]["siid"], sent[0][1][0]["piid"], sent[0][1][0]["value"]), (2, 4, 1))
-            self.assertEqual(sent[1][1]["in"], [{"piid": 15, "value": "3,8"}])
-            # já no modo certo: não grava de novo
-            st, _, sent = self._custom(11)
-            self.assertEqual((st, [m for m, _ in sent]), (200, ["action"]))
-            # modos diferentes por cômodo: recusa sem mexer em nada
-            st, res, sent = self._custom(12)
+            _, custom = self.call("GET", "/api/custom")
+            self.assertTrue(all(c["runnable"] and c["reason"] is None for c in custom))
+            for rid in (1790770838, 1787533048):           # modos diferentes por cômodo e zonas não aprendidas
+                st, res, sent = self._custom(rid)
+                self.assertEqual((st, res["native"]), (200, True))
+                self.assertEqual([(m, p["aiid"], p["in"]) for m, p in sent], [("action", 42, [{"piid": 43, "value": rid}])])
+            self.assertEqual(self.gw.cache.get("2/4"), 3)  # não mexe nas configurações gerais
+            self.gw.cache.update({"2/2": 12})               # robô ocupado: nada sai
+            st, _, sent = self._custom(1790770838)
             self.assertEqual((st, sent), (409, []))
-            self.assertIn("app Xiaomi Home", res["error"])
-            # sem modo na rotina: comportamento antigo
-            st, res, sent = self._custom(13)
-            self.assertEqual((st, res["mode"], [m for m, _ in sent]), (200, None, ["action"]))
-            # robô ocupado: não muda o modo
-            self.gw.cache.update({"2/4": 3, "2/2": 12})
-            self.fake.values["2/4"] = 3
-            st, _, sent = self._custom(11)
-            self.assertEqual((st, sent), (409, []))
-            self.assertEqual(self.gw.cache.get("2/4"), 3)
         finally:
             self.gw.cache.update({"2/42": old, "2/2": 2})
+
+    def test_routine_plan_kept(self):
+        """zones.routine_plan está sem uso (partida nativa), mas continua funcionando se precisar voltar."""
+        from h50console import zones
+        plan = zones.routine_plan({"id": 1, "mop": [1], "room_ids": [3, 8]}, {})
+        self.assertEqual((plan["runnable"], plan["mode"], plan["rooms"]), (True, 1, [3, 8]))
+        self.assertIn("app Xiaomi Home", zones.routine_plan({"id": 2, "mop": [1, 3], "room_ids": [3]}, {})["reason"])
+        self.assertFalse(zones.routine_plan({"id": 3, "mop": [1], "room_ids": []}, {})["runnable"])
 
     def test_zones(self):
         from h50console import zones
@@ -240,28 +235,17 @@ class WebTests(unittest.TestCase):
         ud = {"user_define": {"id": 1791744466, "name": "Pelos gatos", "user_data": [["mode", "mode_data"], [2, [sofa]]]}}
         self.store.set_setting(zones.SAVED_KEY, [])
         try:
-            # rotina por zonas ainda não vista: ▶ desabilitado com o motivo, e o painel recusa
+            # rotina por zonas ainda não vista: roda (partida nativa), só não sabe quantas zonas tem
             self.store._exec("DELETE FROM app_setting WHERE key=?", (zones.LEARNED_KEY,))
             _, custom = self.call("GET", "/api/custom")
             gatos = next(c for c in custom if c["name"] == "Pelos gatos")
-            self.assertFalse(gatos["runnable"])
-            self.assertIn("aprender as zonas", gatos["reason"])
-            self.assertEqual(self.call("POST", f"/api/clean/custom/{gatos['id']}")[0], 409)
+            self.assertEqual((gatos["runnable"], gatos["zones"]), (True, None))
             # o robô roda a rotina pelo app: o poller aprende as zonas pelo 2/40
             self.assertTrue(zones.learn(self.store, json.dumps(ud)))
             self.assertFalse(zones.learn(self.store, json.dumps(ud)))            # sem mudança
             _, custom = self.call("GET", "/api/custom")
             gatos = next(c for c in custom if c["name"] == "Pelos gatos")
-            self.assertEqual((gatos["runnable"], gatos["zones"]), (True, [sofa]))
-            self.gw.cache.update({"2/4": 3}); self.fake.values["2/4"] = 3
-            self.fake.calls.clear()
-            st, res = self.call("POST", f"/api/clean/custom/{gatos['id']}")
-            self.assertEqual((st, res["fallback"], res["mode"]), (200, "clean_zones", 1))
-            sent = [(m, p) for m, p in self.fake.calls if m in ("set_properties", "action")]
-            self.assertEqual([m for m, _ in sent], ["set_properties", "action"])      # modo antes da zona
-            self.assertEqual((sent[1][1]["siid"], sent[1][1]["aiid"]), (2, 37))
-            self.assertEqual(json.loads(sent[1][1]["in"][0]["value"]),
-                             [{"blocks_region": [1000, 700, 1000, -500, 2500, -500, 2500, 700], "blocks_attr": 0}])
+            self.assertEqual((gatos["runnable"], gatos["zones"]), (True, [sofa]))   # aprendidas: mostra a quantidade
             # zonas com nome: nome único e diferente das rotinas
             st, z = self.call("POST", "/api/zones", {"name": "  Frente  do sofá ", "zones": [[1000, -500, 2500, 700]]})
             self.assertEqual((st, z["name"]), (200, "Frente do sofá"))
@@ -292,6 +276,8 @@ class WebTests(unittest.TestCase):
             self.fake.calls.clear()
             self.assertEqual(self.call("POST", "/api/clean/zones", {"zone_id": z["id"]})[1]["code"], 0)
             self.assertEqual(self.fake.calls[-1][1]["aiid"], 37)
+            self.assertEqual(json.loads(self.fake.calls[-1][1]["in"][0]["value"]),
+                             [{"blocks_region": [1000, 700, 1000, -500, 2500, -500, 2500, 700], "blocks_attr": 0}])
             self.assertEqual(self.call("POST", "/api/clean/zones", {"zone_id": "ffffffff"})[0], 404)
             for bad in ({}, {"zones": []}, {"zones": [[1, 2, 3]]}, {"zones": [[0, 0, 100, 100]]}):
                 self.assertEqual(self.call("POST", "/api/clean/zones", bad)[0], 400, bad)

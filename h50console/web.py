@@ -217,11 +217,11 @@ class App:
     def custom(self, **_):
         names = {r["id"]: r["name"] for r in self.store.rooms()}
         out = []
-        learned = zones.learned(self.store)
+        learned = zones.learned(self.store)                  # só para mostrar quantas zonas tem uma rotina por zonas
         for c in decoders.custom_cleans(self.gw.cache.get("2/42")):
-            plan = zones.routine_plan(c, learned)
-            out.append({**c, "rooms": [names.get(i, str(i)) for i in c["room_ids"]], "runnable": plan["runnable"],
-                        "reason": plan["reason"], "zones": plan["zones"]})
+            known = None if c["room_ids"] else (learned.get(str(c["id"])) or {}).get("zones")
+            out.append({**c, "rooms": [names.get(i, str(i)) for i in c["room_ids"]], "runnable": True,
+                        "reason": None, "zones": known})
         return out
 
     def furniture(self, **_):
@@ -506,20 +506,11 @@ class App:
         routine = next((c for c in decoders.custom_cleans(self.gw.cache.get("2/42")) if c["id"] == int(cid)), None)
         if routine is None:
             raise ApiError(404, "rotina não encontrada")
-        # P3 pendente (disparo nativo): limpa os cômodos (2/16) ou as zonas aprendidas (2/37) da rotina. Nenhuma das
-        # duas ações leva o modo: o robô usaria o modo global (2/4). Grava antes o modo da rotina.
-        plan = zones.routine_plan(routine, zones.learned(self.store))
-        if not plan["runnable"]:
-            raise ApiError(409, f'rotina "{routine["name"]}": {plan["reason"]}')
-        self.gw.check_start()
-        mode = plan["mode"]
-        if mode is not None and self.gw.cache.get("2/4") != mode:
-            res = self.gw.set("2/4", mode)
-            if not isinstance(res, dict) or res.get("code") != 0:
-                raise ApiError(502, f"não consegui ajustar o modo da rotina (2/4 = {mode}): {res}")
-        if plan["zones"]:
-            return {"fallback": "clean_zones", "mode": mode, **self.gw.clean_zones(plan["zones"])}
-        return {"fallback": "clean_rooms", "mode": mode, **self.gw.clean_rooms(plan["rooms"])}
+        # Partida nativa (ação 2/42 com o id): o robô roda a rotina inteira, com os modos e as etapas dela. Se ele não
+        # sair da base, o aviso vem pela conferência do gateway (check_start_confirmed).
+        # Antes (até 21/12/2026) o painel imitava a rotina: zones.routine_plan + modo 2/4 + cômodos (2/16) ou zonas
+        # aprendidas (2/37), com as configurações gerais de sucção, água etc. Guardado em zones.py, sem uso.
+        return {"native": True, **self.gw.start_routine(routine["id"])}
 
     def clean_zones(self, body, **_):
         body = body or {}

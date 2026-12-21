@@ -80,7 +80,10 @@ def learned(store: Store) -> dict[str, dict]:
 
 
 def routine_plan(routine: dict, learned_zones: dict[str, dict]) -> dict:
-    """Como o painel roda uma rotina: {"runnable", "reason", "mode", "rooms", "zones"}.
+    """SEM USO desde a partida nativa (21/12/2026): web.clean_custom manda o robô rodar a rotina pela ação 2/42.
+    Guardado para o caso de voltar a imitar a rotina; o aprendizado das zonas (learn/learned) continua ativo.
+
+    Como o painel imitava uma rotina: {"runnable", "reason", "mode", "rooms", "zones"}.
 
     O campo "mop" do 2/42 lista os modos (2/4) que a rotina usa; com mais de um, não dá para saber qual cômodo usa qual.
     Rotina sem cômodos é por zonas: só roda depois que o painel aprendeu as zonas dela.
