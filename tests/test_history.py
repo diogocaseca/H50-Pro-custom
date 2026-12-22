@@ -37,5 +37,33 @@ class CloudHistory(unittest.TestCase):
         self.assertEqual((r2["rooms"], r2["area_m2"], r2["source"]), ([8], 3.52, "robot"))
 
 
+class PeriodicSync(unittest.TestCase):
+    def test_constant_events_do_not_postpone_the_periodic_sync(self):
+        import threading
+        import time
+        from unittest import mock
+        from h50console.events import EventBus
+
+        class Service:
+            state = "ok"
+        bus, stop, done = EventBus(), threading.Event(), threading.Event()
+        calls = []
+
+        def sync(*_):
+            calls.append(1)
+            if len(calls) >= 2:
+                done.set()
+            return {"added": 0, "updated": 0}
+        with mock.patch.object(history, "sync", sync):
+            t = history.start_sync(bus, Service(), None, lambda: 42, first_delay=0.1, every=0.1, stop=stop)
+            end = time.monotonic() + 5
+            while not done.is_set() and time.monotonic() < end:
+                bus.publish("state", {"changes": {}})          # o robô manda novidade o tempo todo
+                time.sleep(0.01)
+            stop.set()
+            t.join(5)
+        self.assertTrue(done.is_set())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,14 +64,14 @@ def start_sync(bus, service, store: Store, did_fn, first_delay: float = 20, ever
         due = time.monotonic() + first_delay
         while not stop.is_set():
             try:
-                event, payload = q.get(timeout=1.0)
+                event, payload = q.get(timeout=min(1.0, every))
             except queue.Empty:
-                if time.monotonic() < due:
-                    continue
-                event, payload = "tick", None
-            due = time.monotonic() + every
-            if event not in ("tick", "cleaning", "cloud") or (payload or {}).get("source") == "cloud":
+                event, payload = None, None
+            wanted = event in ("cleaning", "cloud") and (payload or {}).get("source") != "cloud"
+            # os outros eventos chegam sem parar com o robô ligado: não podem adiar a sincronização periódica
+            if not wanted and time.monotonic() < due:
                 continue
+            due = time.monotonic() + every
             if event == "cleaning" and stop.wait(settle):
                 break
             if service.state != "ok" or not did_fn():
