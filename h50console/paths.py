@@ -6,7 +6,8 @@ O robô só guarda a trajetória da limpeza atual/última (dentro do mapa 10/1, 
     downloads. Os pontos vão para uma chave provisória (o instante em que viu a limpeza começar); fora de uma limpeza
     (ex.: lavagem manual do mop) só o mapa do Início é atualizado;
   * quando a limpeza termina (evento `cleaning`, com o início oficial vindo do 2/17) espera `settle` s para o robô
-    enviar o mapa final, baixa de novo e grava como definitivo, trocando a chave provisória pelo início oficial.
+    enviar o mapa final, baixa de novo e grava como definitivo, trocando a chave provisória pelo início oficial;
+  * se esse download falhar (ex.: login da nuvem vencido), tenta de novo até a próxima limpeza começar.
 Só vale para limpezas feitas com o app rodando e a conta da nuvem conectada.
 """
 
@@ -22,6 +23,7 @@ from .catalog import ACTIVE_STATUS
 from .poller import CLEANING
 
 log = logging.getLogger(__name__)
+RETRY_MIN, RETRY_MAX = 300, 3600      # s entre as tentativas do caminho que faltou (dobra a cada falha)
 
 
 def _signature(points: list) -> tuple:
@@ -37,6 +39,8 @@ class PathRecorder:
         self._last_fetch = 0.0
         self._index = None                     # index do 10/1 no último download
         self._stale: tuple | None = None       # caminho do mapa anterior: não vale como o desta limpeza
+        self.pending: int | None = store.get_setting("path_retry")     # limpeza terminada sem o caminho final
+        self._retry_at, self._retry_gap = 0.0, RETRY_MIN
 
     def _fresh(self, pts):
         return pts if pts and _signature(pts) != self._stale else None
@@ -51,6 +55,7 @@ class PathRecorder:
             return False
         now = self.clock()
         if status in CLEANING and self.key is None:
+            self._set_pending(None)            # o robô vai apagar o trajeto da limpeza anterior
             self.key = int(now)
             self.store.set_setting("path_live_key", self.key)
             old = self.store.get_path(self._latest_final() or 0)
@@ -85,6 +90,7 @@ class PathRecorder:
         key, self.key = self.key, None
         self.store.set_setting("path_live_key", None)
         self._last_fetch = 0.0
+        self._set_pending(None if pts else stime)
         if pts:
             self.store.save_path(stime, pts, final=True)
             if key is not None and key != stime:
@@ -92,6 +98,44 @@ class PathRecorder:
             return True
         if key is not None:                         # sem mapa final: fica o último parcial, com o início oficial
             self.store.move_path(key, stime)
+        return False
+
+    def _set_pending(self, stime: int | None) -> None:
+        if stime != self.pending:
+            self.pending = stime
+            self.store.set_setting("path_retry", stime)
+        self._retry_gap = RETRY_MIN
+        self._retry_at = self.clock() + self._retry_gap
+
+    def retry(self, now: bool = False) -> bool:
+        """Tenta de novo o caminho final que faltou. Só com o robô parado e se nenhuma outra limpeza veio depois.
+
+        `now` ignora a espera (login novo na nuvem). True se gravou o caminho."""
+        status, last = self.gw.cache.get("2/2"), self.gw.cache.get("2/17")
+        if self.pending is None or self.key is not None or status is None or status in ACTIVE_STATUS or not last:
+            return False
+        if int(last) != self.pending:                   # outra limpeza rodou com o app desligado: o trajeto se perdeu
+            self._set_pending(None)
+            return False
+        if not now and self.clock() < self._retry_at:
+            return False
+        old = self.store.get_path(self._latest_final() or 0)
+        self._stale = _signature(old["points"]) if old else None
+        pts = self._fresh(self._safe_fetch())
+        if not pts:
+            self._retry_gap = min(self._retry_gap * 2, RETRY_MAX)
+            self._retry_at = self.clock() + self._retry_gap
+            return False
+        self.store.save_path(self.pending, pts, final=True)
+        log.info("caminho da limpeza %s recuperado", self.pending)
+        self._set_pending(None)
+        return True
+
+    def reconnected(self) -> bool:
+        """Login novo na nuvem: recupera o caminho pendente e atualiza o mapa do Início."""
+        if self.pending is not None and self.retry(now=True):
+            return True
+        self._safe_fetch()
         return False
 
 
@@ -131,10 +175,15 @@ def start(bus, recorder: PathRecorder, stop: threading.Event | None = None) -> t
                     if stop.wait(recorder.settle):
                         break
                     recorder.finish(int(payload["stime"]))
+                elif event == "cloud" and (payload or {}).get("state") == "ok":
+                    if recorder.reconnected():
+                        bus.publish("cleaning", {"source": "cloud"})      # a tela do Histórico se atualiza
                 elif (event == "state" and "10/1" in ((payload or {}).get("changes") or {})) \
                         or time.monotonic() - last_tick >= 5:  # eventos de estado chegam sem parar: não depender do timeout
                     last_tick = time.monotonic()
                     recorder.tick()
+                    if recorder.retry():
+                        bus.publish("cleaning", {"source": "cloud"})
             except Exception:  # noqa: BLE001
                 log.exception("erro ao gravar o caminho")
 

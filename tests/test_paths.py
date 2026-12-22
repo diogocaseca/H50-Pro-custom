@@ -117,6 +117,63 @@ class Recorder(unittest.TestCase):
         self.assertEqual(again.key, key)
 
 
+    def _fail_final(self, stime=777):
+        """Limpeza que terminou sem nenhum mapa (ex.: login da nuvem vencido)."""
+        self.gw.cache["2/2"] = 4
+        self.rec.tick()
+        self.gw.cache.update({"2/2": 2, "2/17": stime})
+        self.assertFalse(self.rec.finish(stime))
+        self.assertEqual(self.rec.pending, stime)
+
+    def test_missing_final_path_is_retried_until_it_works(self):
+        self._fail_final()
+        self.maps = [self.path(20)]
+        self.assertFalse(self.rec.retry())                     # ainda não deu o intervalo
+        self.now[0] += 300
+        self.assertTrue(self.rec.retry())
+        got = self.store.get_path(777)
+        self.assertEqual((len(got["points"]), got["final"]), (20, True))
+        self.assertIsNone(self.store.get_setting("path_retry"))
+        self.assertFalse(self.rec.retry(now=True))             # nada mais a fazer
+
+    def test_retry_waits_longer_after_each_failure(self):
+        self._fail_final()
+        self.now[0] += 300
+        self.assertFalse(self.rec.retry())                     # falhou: a próxima só em 600 s
+        self.maps = [self.path(20)]
+        self.now[0] += 599
+        self.assertFalse(self.rec.retry())
+        self.now[0] += 1
+        self.assertTrue(self.rec.retry())
+
+    def test_reconnecting_the_account_recovers_the_path_at_once(self):
+        self._fail_final()
+        again = PathRecorder(self.gw, self.store, lambda: self.path(20), settle=0, clock=lambda: self.now[0])
+        self.assertTrue(again.reconnected())                   # a pendência sobrevive a reiniciar o app
+        self.assertTrue(self.store.get_path(777)["final"])
+
+    def test_retry_never_uses_the_map_of_another_cleaning(self):
+        self._fail_final()
+        self.gw.cache["2/2"] = 4                               # outra limpeza começou: o trajeto antigo se perdeu
+        self.maps = [self.path(5)]
+        self.rec.tick()
+        self.assertIsNone(self.rec.pending)
+        self.rec.finish(888)
+        self._fail_final(999)
+        self.gw.cache["2/17"] = 1200                           # outra limpeza rodou com o app desligado
+        self.maps = [self.path(30)]
+        self.assertFalse(self.rec.retry(now=True))
+        self.assertIsNone(self.store.get_path(999))
+        self.assertIsNone(self.rec.pending)
+
+    def test_retry_rejects_the_previous_path(self):
+        self.store.save_path(100, self.path(12), final=True)
+        self._fail_final()
+        self.maps = [self.path(12)]                            # a nuvem ainda tem o mapa da limpeza anterior
+        self.assertFalse(self.rec.retry(now=True))
+        self.assertEqual(self.rec.pending, 777)
+
+
 class LiveMap(unittest.TestCase):
     def test_download_while_cleaning_becomes_the_home_map(self):
         import json
