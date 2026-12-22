@@ -189,6 +189,9 @@ class App:
         return {r["id"]: r["name"] for r in self.store.rooms()}
 
     def _row_value(self, key: str, kind: str, snap: dict):
+        if kind == "charge":                             # 3/2, corrigido pelo status e pela bateria
+            full = snap.get(key) == 1 and not decoders.charging(snap)
+            return "Carga completa" if full else self._fmt(key, "enum", snap.get(key))
         if kind == "modes":                              # etapa da rotina (2/40) ou configurações gerais
             m = modes.current(snap, self._room_names())
             return m["text"] if m else "—"
@@ -203,7 +206,7 @@ class App:
                  "changed_at": self.gw.cache.changed_at.get(k)} for k, lbl, kind in catalog.STATE_ROWS]
         status = snap.get("2/2")
         return {"health": self.gw.health(), "status": status, "status_label": catalog.label("2/2", status),
-                "battery": snap.get("3/1"), "active": status in catalog.ACTIVE_STATUS,
+                "battery": snap.get("3/1"), "charging": decoders.charging(snap), "active": status in catalog.ACTIVE_STATUS,
                 "block_start": catalog.start_block_reason(snap), "modes": modes.current(snap, self._room_names()),
                 "rows": rows, "values": snap}
 

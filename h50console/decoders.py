@@ -129,6 +129,12 @@ def drying_percent(values: dict) -> int | None:
     return max(0, min(100, round((total - left) * 100 / total)))
 
 
+def charging(snap: dict) -> bool:
+    """Carregando de verdade. O 3/2 fica em 1 enquanto o robô está na base, mesmo com a carga completa
+    (22/12/2026: status 9, bateria 100 e 3/2 = 1)."""
+    return snap.get("3/2") == 1 and snap.get("2/2") != 9 and snap.get("3/1") != 100
+
+
 def current_config(raw) -> dict:
     """2/40 -> {"rooms": [8], "clean_mode": 3, …}. 'rooms' só existe durante a limpeza."""
     d = parse_json(raw, {})

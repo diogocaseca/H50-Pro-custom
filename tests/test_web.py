@@ -173,6 +173,20 @@ class WebTests(unittest.TestCase):
         finally:
             self.gw.cache.update(old)
 
+    def test_full_battery_is_not_charging(self):
+        old = {k: self.gw.cache.get(k) for k in ("2/2", "3/1", "3/2")}
+        try:                                       # o 3/2 continua em 1 na base com a carga completa
+            for status, pct, on, text in ((2, 95, True, "Carregando"), (9, 100, False, "Carga completa"),
+                                          (2, 100, False, "Carga completa"), (9, 99, False, "Carga completa")):
+                self.gw.cache.update({"2/2": status, "3/1": pct, "3/2": 1})
+                d = self.call("GET", "/api/state")[1]
+                self.assertEqual((d["charging"], next(r["value"] for r in d["rows"] if r["key"] == "3/2")), (on, text))
+            self.gw.cache.update({"2/2": 4, "3/1": 80, "3/2": 2})
+            d = self.call("GET", "/api/state")[1]
+            self.assertEqual((d["charging"], next(r["value"] for r in d["rows"] if r["key"] == "3/2")), (False, "Não carregando"))
+        finally:
+            self.gw.cache.update(old)
+
     def test_settings_and_put(self):
         _, items = self.call("GET", "/api/settings")
         by = {i["key"]: i for i in items}

@@ -139,7 +139,7 @@
         : base.progress ? ` · ${base.progress} %` : "";
       out.push(chip(BASE_MODE[base.mode] + extra));
     }
-    if (V("3/1") != null) out.push(chip(`Bateria: ${V("3/1")} %` + (V("3/2") === 1 ? " · Carregando" : ""), V("3/1") < 20 ? "warn" : ""));
+    if (V("3/1") != null) out.push(chip(`Bateria: ${V("3/1")} %` + (state.charging ? " · Carregando" : ""), V("3/1") < 20 ? "warn" : ""));
     if (V("2/97")) out.push(chip("Tanque de água suja cheio", "warn"));
     if (V("2/98")) out.push(chip("Tanque de água limpa vazio", "warn"));
     $("#chips").replaceChildren(...out);

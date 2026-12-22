@@ -305,7 +305,7 @@ FURNITURE_OUTSIDE_RID = 248
 STATE_ROWS: list[tuple[str, str, str]] = [
     ("2/2", "Status", "enum"),
     ("3/1", "Bateria", "pct"),
-    ("3/2", "Carga", "enum"),
+    ("3/2", "Carga", "charge"),
     ("2/89", "Progresso da limpeza", "progress"),
     ("2/6", "Área limpa", "area"),
     ("2/7", "Tempo de limpeza", "seconds"),
