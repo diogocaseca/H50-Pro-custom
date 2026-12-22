@@ -203,8 +203,17 @@
     ]);
   }
 
+  // login da Xiaomi vencido: sem o aviso, a tela ficaria com um mapa antigo como se fosse o atual
+  function renderCloudBanner(st) {
+    const limited = ["viewer", "operator"].some((c) => document.body.classList.contains(c));
+    $("#cloud-banner").hidden = st?.state !== "expired";
+    $("#cloud-banner").textContent = "Login da Xiaomi vencido: mapa e histórico parados. "
+      + (limited ? "Peça ao administrador para entrar de novo." : "Gere um novo QR code no Início para entrar de novo.");
+  }
+
   async function renderHomeMap() {
     cloud = await api("GET", "/api/cloud/status").catch(() => ({ state: "none" }));
+    renderCloudBanner(cloud);
     const logged = cloud.state === "ok";
     $("#cloud-connect").hidden = logged;
     $("#cloud-state").textContent = cloud.state === "waiting" ? "aguardando confirmação no celular…" : cloud.state === "error" ? `erro: ${cloud.error}` : "";
@@ -621,7 +630,7 @@
         { key: "room_names", label: "Cômodos / rotina", render: (r) => r.routine ? (r.raw_label?.startsWith("zones:") ? r.routine : `Rotina "${r.routine}"`) : r.room_names.join(", ") || "—" },
         { key: "duration_s", label: "Duração", num: true, render: (r) => fmtDur(r.duration_s) },
         { key: "area_m2", label: "Área (m²)", num: true, render: (r) => r.area_m2?.toLocaleString("pt-BR") },
-        { key: "source", label: "Fonte", render: (r) => r.source === "robot" ? "robô (nuvem)" : "app" },
+        { key: "source", label: "Fonte", render: (r) => r.source === "robot" ? "robô (nuvem)" : "painel" },
         { key: "has_path", label: "Caminho", filter: false, sortValue: (r) => r.has_path ? 1 : 0,
           render: (r) => { if (!r.has_path) return el("span", { className: "muted", textContent: "—" });
             const b = el("button", { textContent: "Ver caminho" }); b.onclick = () => showPath(r); return b; } },
@@ -681,7 +690,8 @@
 
       const [faults, cmds, rooms, furniture, cst] = await Promise.all([api("GET", "/api/faults"), api("GET", "/api/commands"),
         api("GET", "/api/rooms"), api("GET", "/api/furniture"), api("GET", "/api/cloud/status").catch(() => ({}))]);
-      $("#cloud-info").textContent = cst.state === "ok" ? `Conectado: conta ${cst.user_id}, servidor ${cst.country || "?"}` : "Não conectado (conecte pela tela Início)";
+      $("#cloud-info").textContent = cst.state === "ok" ? `Conectado: conta ${cst.user_id}, servidor ${cst.country || "?"}`
+        : cst.state === "expired" ? "Login vencido (gere um novo QR code na tela Início)" : "Não conectado (conecte pela tela Início)";
       $("#map-fetch").onclick = () => run("Mapa", async () => { await api("POST", "/api/cloud/map"); mapData = null; });
       $("#cloud-logout").onclick = () => run("Sair", async () => { await api("POST", "/api/cloud/logout"); mapData = null; views.diagnostico(); });
       Table.render($("#t-faults"), [
@@ -736,7 +746,12 @@
     streams = [];
     const acc = new EventSource("/api/stream");              // eventos da conta (nuvem, robôs)
     streams.push(acc);
-    acc.addEventListener("cloud", () => { if (current() === "inicio") renderHomeMap(); else if (current() === "robos") refresh(); });
+    acc.addEventListener("cloud", (e) => {
+      const st = parse(e.data, {});
+      renderCloudBanner(st);
+      if (st.state === "ok") mapData = null;                 // login novo: o mapa em memória pode ser antigo
+      if (current() === "inicio") renderHomeMap(); else if (["robos", "diagnostico"].includes(current())) refresh();
+    });
     acc.addEventListener("robots", async () => { await reloadRobots(); if (current() === "robos") refresh(); });
     if (!robotId) return;
     const es = new EventSource(`/api/r/${robotId}/stream`);  // eventos do robô ativo
@@ -884,6 +899,7 @@
     $("#sec-all").onclick = () => confirmAction("Sair de todos os aparelhos? Este também continua conectado.",
       () => run("Sair de todos", () => api("POST", "/api/auth/revoke", {})));
 
+    renderCloudBanner(appInfo.cloud);
     if (appInfo.raw_enabled) {
       $("#raw-box").hidden = false;
       $("#raw-form").onsubmit = async (e) => {

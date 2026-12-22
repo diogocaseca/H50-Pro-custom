@@ -32,6 +32,8 @@ class Hub:
         self.started = time.time()
         self.fleet = fleet
         self.cloud = cloud
+        if cloud is not None:
+            cloud.on_change = self._cloud_changed     # login vencido no meio do uso
         self.raw_enabled = raw_enabled
         self.version = version
         self.bus = EventBus()                     # eventos da conta (nuvem, frota)
@@ -202,12 +204,13 @@ class Hub:
     def cloud_status(self, **_):
         return self._need_cloud().status()
 
+    def _cloud_changed(self, status: dict) -> None:
+        self.bus.publish("cloud", status)
+        for r in list(self.fleet.robots.values()):          # login novo: sincroniza o histórico e o trajeto pendente
+            r.bus.publish("cloud", status)
+
     def cloud_qr(self, **_):
-        def done(status):
-            self.bus.publish("cloud", status)
-            for r in self.fleet.robots.values():            # dispara a sincronização do histórico
-                r.bus.publish("cloud", status)
-        return self._need_cloud().start_qr(on_done=done)
+        return self._need_cloud().start_qr(on_done=self._cloud_changed)
 
     def cloud_logout(self, **_):
         return self._need_cloud().logout()

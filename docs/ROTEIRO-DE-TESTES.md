@@ -57,7 +57,7 @@ que move o robô. Marque cada item e anote o que fugir do esperado (a mensagem d
 ## 8. Limpeza de verdade, supervisionada (15 min)
 - [ ] **Início**: escolha **um cômodo pequeno** na Área → **Iniciar limpeza** (pede confirmação). O robô sai.
 - [ ] O mapa mostra o robô e a **trajetória** se atualizando; os chips mostram progresso, área e tempo.
-- [ ] Ao terminar: aparece no **Histórico** (fonte "app", depois "robô (nuvem)") e chega a notificação **Limpeza concluída**.
+- [ ] Ao terminar: aparece no **Histórico** (fonte "painel", depois "robô (nuvem)") e chega a notificação **Limpeza concluída**.
 - [ ] Pausar, continuar e **Voltar à base** funcionam; com a base lavando o mop, **Iniciar** fica bloqueado com o motivo.
 
 ## 9. Por último: limpeza por zona (só com você ao lado)

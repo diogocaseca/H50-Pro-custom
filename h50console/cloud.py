@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import getpass
 import hashlib
 import hmac  # noqa: F401  (reservado para a assinatura legada)
 import http.cookiejar
 import json
+import logging
 import os
 import sys
 import threading
@@ -29,6 +31,8 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 SESSION_FILE = Path("data/cloud-session.json")
 COUNTRIES = ["us", "de", "sg", "cn", "ru", "i2"]   # "us" costuma ser o servidor das contas do Brasil
@@ -38,6 +42,10 @@ UA = ("Android-7.1.1-1.0.0-ONEPLUS A3010-136-%s APP/xiaomi.smarthome APPV/62830"
 
 class CloudError(Exception):
     pass
+
+
+class SessionExpired(CloudError):
+    """A Xiaomi não aceita mais o serviceToken: só um login novo resolve."""
 
 
 class TwoFactorRequired(CloudError):
@@ -229,8 +237,8 @@ class Cloud:
         }, cookies={"userId": self.s["user_id"], "yetAnotherServiceToken": self.s["service_token"],
                     "serviceToken": self.s["service_token"], "locale": "pt_BR", "timezone": "GMT-03:00",
                     "is_daylight": "0", "dst_offset": "0", "channel": "MI_APP_STORE"})
-        if status == 401:
-            raise CloudError("sessão expirada: rode `py -m h50console.cloud login` de novo")
+        if status == 401 or (status != 200 and b"SERVICETOKEN_EXPIRED" in raw):      # visto com HTTP 426 em 22/12/2026
+            raise SessionExpired("sessão expirada: entre de novo na conta Xiaomi")
         if status != 200:
             raise CloudError(f"HTTP {status} em {path}: {raw[:200]!r}")
         try:
@@ -240,15 +248,19 @@ class Cloud:
 
     def find_device(self, did: str) -> dict:
         """Procura o robô nos servidores; grava o país encontrado na sessão."""
+        expired = None
         for c in self.countries():
             try:
                 res = self.api("/home/device_list", {"getVirtualModel": False, "getHuamiDevices": 0}, c)
-            except CloudError:
+            except CloudError as ex:
+                expired = ex if isinstance(ex, SessionExpired) else expired
                 continue
             for dev in (res.get("result") or {}).get("list") or []:
                 if str(dev.get("did")) == str(did):
                     self.s["country"] = c
                     return dev
+        if expired:
+            raise expired
         raise CloudError(f"robô did={did} não encontrado em {self.countries()}")
 
     def countries(self) -> list[str]:
@@ -290,6 +302,7 @@ class CloudService:
         self._last_fetch: dict[str, float] = {}  # por did: evita martelar a nuvem
         self._c: Cloud | None = None             # sessão carregada (assinatura, país)
         self._api_lock = threading.RLock()
+        self.on_change = None                    # callable(status): avisa a tela quando o login vence (hub)
 
     # -- chamadas assinadas e dispositivos da conta -------------------------------------------
     def _cloud(self) -> "Cloud":
@@ -298,28 +311,38 @@ class CloudService:
             self._c.forced_country = self.country
         return self._c
 
-    def api(self, path: str, data: dict, did: str | None = None) -> dict:
-        """Chamada assinada à API da Xiaomi. Descobre o servidor (país) pelo did na primeira vez."""
+    @contextlib.contextmanager
+    def _session(self):
+        """Sessão para uma chamada à nuvem. Toda chamada passa por aqui: é onde o login vencido é percebido."""
         with self._api_lock:
             c = self._cloud()
+            try:
+                yield c
+            except SessionExpired:
+                if self.state == "ok" and c is self._c:      # não atropela um QR em andamento nem um login novo
+                    self.state = "expired"                  # a UI pede novo login por QR
+                    log.warning("o login da conta Xiaomi venceu: mapa e histórico parados até entrar de novo")
+                    if self.on_change:
+                        self.on_change({"state": self.state})
+                raise
+
+    def api(self, path: str, data: dict, did: str | None = None) -> dict:
+        """Chamada assinada à API da Xiaomi. Descobre o servidor (país) pelo did na primeira vez."""
+        with self._session() as c:
             if not c.s.get("country") and did:
                 c.find_device(did)
                 c.save(self.session_file)
-            try:
-                return c.api(path, data)
-            except CloudError as ex:
-                if "expirada" in str(ex):
-                    self.state = "expired"          # a UI pede novo login por QR
-                raise
+            return c.api(path, data)
 
     def _device_list(self) -> list[dict]:
         """Lista CRUA (traz token, localização e IP público: nunca devolver ao navegador como está)."""
-        with self._api_lock:
-            c = self._cloud()
+        expired = None
+        with self._session() as c:
             for country in c.countries():
                 try:
                     res = c.api("/home/device_list", {"getVirtualModel": False, "getHuamiDevices": 0}, country)
-                except CloudError:
+                except CloudError as ex:
+                    expired = ex if isinstance(ex, SessionExpired) else expired
                     continue
                 lst = (res.get("result") or {}).get("list") or []
                 if lst:
@@ -327,6 +350,8 @@ class CloudService:
                         c.s["country"] = country
                         c.save(self.session_file)
                     return lst
+            if expired:
+                raise expired
             return []
 
     def devices(self) -> list[dict]:
@@ -390,8 +415,7 @@ class CloudService:
 
     def fetch_map(self, obj_name: str, did: str, map_dir: Path | None = None, model: str = "") -> dict:
         """Baixa o mapa do obj_name (10/1) e grava em `map_dir` (por robô). Devolve metadados do arquivo."""
-        with self._api_lock:
-            cloud = self._cloud()
+        with self._session() as cloud:
             if not cloud.s.get("country"):
                 cloud.find_device(did)
                 cloud.save(self.session_file)
@@ -411,8 +435,7 @@ class CloudService:
 
     def fetch_object(self, obj_name: str, did: str) -> bytes:
         """Baixa um objeto do armazenamento do robô na nuvem (mapa, backup de mapa, trajetória...)."""
-        with self._api_lock:
-            cloud = self._cloud()
+        with self._session() as cloud:
             if not cloud.s.get("country"):
                 cloud.find_device(did)
                 cloud.save(self.session_file)

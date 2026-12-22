@@ -204,6 +204,39 @@ class SessionFile(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
 
 
+class CloudExpired(unittest.TestCase):
+    """Login vencido: a Xiaomi responde 401 ou, desde 22/12/2026, 426 com SERVICETOKEN_EXPIRED."""
+
+    def _run(self, status, raw, call):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from h50console.cloud import Cloud, CloudError, CloudService
+        seen = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(Cloud, "_req", lambda *a, **k: (status, raw, {})):
+            f = Path(d) / "cloud-session.json"
+            f.write_text(json.dumps({"user_id": "1", "ssecurity": "eA==", "service_token": "t", "country": "sg"}))
+            svc = CloudService(f, Path(d) / "map")
+            svc.on_change = seen.append
+            for _ in range(2):
+                with self.assertRaises(CloudError):
+                    call(svc)
+        return svc.state, seen
+
+    def test_every_call_notices_the_expired_login(self):
+        body = b'{"code":0,"message":"SERVICETOKEN_EXPIRED"}'
+        calls = (lambda s: s.fetch_map("u/42/0", "42"), lambda s: s.fetch_object("u/42/0", "42"),
+                 lambda s: s.clean_record("42"), lambda s: s.devices())
+        for status, raw in ((426, body), (401, b"")):
+            for call in calls:
+                self.assertEqual(self._run(status, raw, call), ("expired", [{"state": "expired"}]))   # avisa uma vez só
+
+    def test_other_errors_do_not_ask_for_a_new_login(self):
+        for status in (426, 500):
+            self.assertEqual(self._run(status, b"erro", lambda s: s.clean_record("42")), ("ok", []))
+
+
 class CloudCountry(unittest.TestCase):
     """H50_CLOUD_COUNTRY: servidor da nuvem fixo, para contas com aparelhos em servidores diferentes."""
 
