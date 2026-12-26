@@ -182,8 +182,9 @@
     zoneLimit = limit.limit;
     if (zoneId && !savedZones.some((z) => z.id === zoneId)) { zoneSel = []; zoneId = null; toggleRefresh(); }
     $("#custom-list").replaceChildren(...(custom.length ? custom.map((c) => {
-      const play = el("button", { className: "play", title: c.runnable ? `Executar ${c.name}` : c.reason, textContent: "▶",
+      const play = el("button", { className: "play", title: c.runnable ? `Executar ${c.name}` : c.reason,
         disabled: !c.runnable });
+      play.setAttribute("aria-label", `Executar ${c.name}`);      // a seta é desenhada no CSS (.play::before)
       play.onclick = () => confirmAction(`Executar "${c.name}"? O robô vai sair da base.`,
         () => run(c.name, () => api("POST", `/api/clean/custom/${c.id}`)));
       const where = c.rooms.join(", ") || (c.zones ? `${c.zones.length} ${c.zones.length === 1 ? "zona" : "zonas"}` : "zonas");
